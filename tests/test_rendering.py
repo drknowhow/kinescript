@@ -237,6 +237,13 @@ def test_check_flags_text_under_a_later_opaque_layer():
     assert not _codes(check(scene([cover, text], bg="#101418")), "text-hidden")  # a card under the text
 
 
+def test_partial_occlusion_does_not_blame_foreground_for_contrast():
+    text = {"id": "t", "type": "text", "text": "Title", "x": 160, "y": 90, "size": 30, "fill": "#222222"}
+    front = {"id": "cover", "type": "rect", "x": 261, "y": 90, "w": 180, "h": 100, "fill": "#2255bb"}
+    before = _codes(check(scene([text], bg="#000000")), "contrast")
+    assert before and _codes(check(scene([text, front], bg="#000000")), "contrast") == before
+
+
 def test_check_flags_a_one_word_flash_but_not_a_readable_line():
     flash = check(scene([{"id": "t", "type": "text", "text": "Now", "x": 160, "y": 90, "size": 30, "dur": 0.2}]))
     assert _codes(flash, "read-time") and "flash" in _codes(flash, "read-time")[0]["message"]

@@ -946,7 +946,8 @@ def check(src, step: float = 0.25, safe: float = 0.05, brand_strict: bool = Fals
         fg = C.luminance(tuple(b["fill"]))
         worst = min(C.contrast(fg, float(np.percentile(lum, 10))), C.contrast(fg, float(np.percentile(lum, 90))))
         if worst < 3.0:
-            under = _behind(r.boxes, layer.id, b["rect"], r.w, r.h)
+            # _covered may have just drawn without this text, leaving later layers in r.boxes.
+            under = _behind(boxes, layer.id, b["rect"], r.w, r.h)
             add("warning", "contrast", layer.id, T, f"contrast against what is behind it is {worst:.1f}:1 (want 4.5:1)"
                 + (f"; it overlaps '{under}'" if under else ""),
                 f"move it clear of '{under}', or add a box or a shadow" if under
