@@ -17,9 +17,18 @@ def test_paired_savings_and_tail():
     assert result["baseline"] == {"median_ms": 10, "p95_ms": 30}
     assert result["candidate"] == {"median_ms": 9, "p95_ms": 27}
     assert result["median_savings_ms"] == 3
+    assert result["median_paired_speedup"] == pytest.approx(20 / 17)
     assert result["savings_ci95_ms"] == [1, 3]
     assert result["timing"] == "faster"
     assert paired.summarize(samples([1] * 100, range(1, 101)))["candidate"]["p95_ms"] == 95
+
+
+@pytest.mark.parametrize("candidate, expected", [
+    (97, "hold"), (103, "hold"), (95, "faster"), (105, "slower"),
+])
+def test_five_percent_floor(candidate, expected):
+    result = paired.summarize(samples([100] * 5, [candidate] * 5))
+    assert result["timing"] == expected
 
 
 def test_noise_and_confidence_are_independent_gates():

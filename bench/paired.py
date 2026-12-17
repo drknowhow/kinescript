@@ -45,16 +45,18 @@ def summarize(pairs):
     tail = RESAMPLES // 40  # 2.5% in each tail
     lo, hi = draws[tail - 1], draws[-tail - 1]
     verdict = "hold"
-    if gain > 2 * noise and lo > 0:
-        verdict = "faster"
-    elif gain < -2 * noise and hi < 0:
-        verdict = "slower"
+    if abs(gain) >= 0.05 * base and abs(gain) > 2 * noise:
+        if gain > 0 and lo > 0:
+            verdict = "faster"
+        elif gain < 0 and hi < 0:
+            verdict = "slower"
 
     def latency(values):
         return {"median_ms": median(values), "p95_ms": sorted(values)[math.ceil(.95 * n) - 1]}
 
     return {"pairs": n, "baseline": latency(a), "candidate": latency(b),
             "baseline_mad_ms": noise, "median_savings_ms": gain,
+            "median_paired_speedup": median(x / y for x, y in zip(a, b)),
             "savings_ci95_ms": [lo, hi], "timing": verdict}
 
 
