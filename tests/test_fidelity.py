@@ -1,5 +1,6 @@
 """Small CPU-only fixtures for the benchmark gates."""
 from fractions import Fraction
+import json
 import shutil
 import subprocess
 
@@ -58,6 +59,33 @@ def clip(tmp_path):
         return path
 
     return make
+
+
+def test_i420_y4m_source(clip, tmp_path):
+    ref = clip("reference")
+    source = tmp_path / "source.y4m"
+    subprocess.run(["ffmpeg", "-v", "error", "-i", ref, "-pix_fmt", "yuv420p", source], check=True)
+    report = fidelity.export(source, ref, ref)
+    assert not report["failures"]
+    assert report["candidate"]["ssim"]["mean"] == 1
+
+
+def test_reject_implicit_rgb_conversion(clip, tmp_path):
+    ref = clip("bt709")
+    rgb = tmp_path / "rgb.mkv"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=32x32:rate=10",
+                    "-frames:v", "4", "-c:v", "ffv1", "-pix_fmt", "bgr0", "-threads", "1", rgb], check=True)
+    with pytest.raises(ValueError, match="matrix and range"):
+        fidelity.export(rgb, ref, ref)
+
+
+@pytest.mark.parametrize("tag", ["alpha_mode", "ALPHA_MODE"])
+def test_reject_hidden_webm_alpha(monkeypatch, tag):
+    # Reproduce native VP9 probe output without requiring a libvpx encoder.
+    stream = dict(codec_type="video", codec_name="vp9", pix_fmt="yuv420p", tags={tag: "1"})
+    monkeypatch.setattr(fidelity, "run", lambda *args: json.dumps({"streams": [stream]}))
+    with pytest.raises(ValueError, match="hidden alpha_mode"):
+        fidelity.probe("transparent.webm")
 
 
 def test_same_source_and_regression(clip):

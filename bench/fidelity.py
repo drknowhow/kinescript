@@ -1,7 +1,10 @@
 """CPU fidelity gates. Run python bench/fidelity.py raw|export -h.
 
 Raw inputs are tightly packed RGBA8 streams. Export requires a lossless
-source video and two encodes. Requires ffmpeg and ffprobe on PATH.
+source video and two encodes in planar YUV or YUVA (including I420 Y4M
+and ProRes 4444). Convert RGB beforehand with explicit matrix and range.
+Alpha must be visible to the default decoder. WebM requiring a libvpx
+override is unsupported. Requires ffmpeg and ffprobe on PATH.
 Exit 0 for pass, 1 for regression, 2 for invalid input/tool failure.
 """
 import argparse
@@ -60,6 +63,15 @@ def probe(path) -> dict:
 
     streams = entries("-show_streams")["streams"]
     video = next(s for s in streams if s["codec_type"] == "video")
+    fmt = video["pix_fmt"]
+    if not fmt.startswith("yuv"):
+        raise ValueError(f"unsupported pixel format {fmt}: convert to YUV with explicit matrix and range: {path}")
+    # Native VP9 can report yuv420p even when WebM carries a separate alpha plane.
+    if not fmt.startswith("yuva") and any(
+        key.lower() == "alpha_mode" and str(value).strip() != "0"
+        for key, value in video.get("tags", {}).items()
+    ):
+        raise ValueError(f"hidden alpha_mode requires an alpha-capable decoder: {path}")
     audio = next((s for s in streams if s["codec_type"] == "audio"), None)
     ticks = Fraction(video["time_base"])
     frames = entries("-select_streams", "v:0", "-show_entries", "frame=pts")["frames"]
@@ -84,8 +96,11 @@ def quality(scores):
 
 def ssim(source, path, fmt, count):
     # Pair by index. Timing is checked separately, without rounding to seconds.
-    graph = (f"[0:v:0]format={fmt},settb=1/1,setpts=N[src];"
-             f"[1:v:0]format={fmt},settb=1/1,setpts=N[out];"
+    # Compare YUV samples. An untagged Y4M paired with tagged BT.709 can
+    # otherwise trigger an automatic matrix conversion even for identical I420.
+    filters = f"setparams=colorspace=unknown:range=unknown,format={fmt},settb=1/1,setpts=N"
+    graph = (f"[0:v:0]{filters}[src];"
+             f"[1:v:0]{filters}[out];"
              "[src][out]ssim=stats_file=-:shortest=1")
     stats = run("ffmpeg", "-v", "error", "-xerror", "-i", source, "-i", path,
                 "-filter_complex", graph, "-an", "-f", "null", "-")
@@ -136,7 +151,7 @@ def export(source, reference, candidate, check_alpha=False, limit_size=False):
     for metric in ("mean", "p05", "worst"):
         if report["candidate"]["ssim"][metric] < report["reference"]["ssim"][metric]:
             failures.append("ssim." + metric)
-    if check_alpha or ref["pix_fmt"].startswith(("yuva", "gbrap", "rgba", "bgra", "argb", "abgr")):
+    if check_alpha or ref["pix_fmt"].startswith("yuva"):
         left, right = alpha(reference, count), alpha(candidate, count)
         if left != right:
             failures.append("alpha")
