@@ -244,6 +244,8 @@ def _asset_bytes(src: str, kind: str) -> bytes:
         return Path(src).read_bytes()
     except FileNotFoundError:
         raise MediaError(f"{kind} not found: {src}") from None
+    except OSError as exc:
+        raise MediaError(f"cannot read {kind} {src}: {exc}") from exc
 
 
 def image(src: str) -> skia.Image:

@@ -38,6 +38,21 @@ def _render(src):
         scene.close()
 
 
+@pytest.mark.parametrize("load", [media.image, media.vector])
+def test_unreadable_asset_is_media_error(tmp_path, load):
+    # Opening a directory raises PermissionError on Windows, IsADirectoryError on POSIX.
+    with pytest.raises(media.MediaError):
+        load(str(tmp_path))
+
+
+def test_large_still_replacement(tmp_path):
+    path = tmp_path / "large.bmp"
+    for rgb in ((255, 0, 0), (0, 0, 255)):
+        path.write_bytes(_solid("bmp", rgb) + bytes(media._MAX_ASSET_KEY))
+        os.utime(path, (1000000000, 1000000000))
+        assert _render(str(path)) == rgb
+
+
 def _direct(src):
     image = media.image(src)
     assert media.image(src) is image
