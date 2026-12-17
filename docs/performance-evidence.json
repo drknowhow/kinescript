@@ -2,6 +2,26 @@
   "units": "milliseconds",
   "command": "KINE_BACKEND=gpu KINE_BASE_TREE=<archived package parent> python -m bench.paired <arms> --metadata <metadata JSON> -o <run.json> -- <args>",
   "protocol": "Each pair lists baseline then candidate. Execution order alternates beginning with baseline first. Both arms used the same code in noise trials.",
+  "encoder_screen": {
+    "source": "1080p30 I420 via Renderer.frames_i420, C420mpeg2 Y4M, no audio. One encode per setting for fidelity screening only.",
+    "options": "x264 medium CRF 16, 20 threads vs h264_nvenc -preset p7 -tune hq -rc vbr -cq Q -b:v 0 -maxrate 200M -bufsize 400M -pix_fmt yuv420p. Both use output.TAG_709.",
+    "columns": ["scene", "Q", "reference_seconds", "candidate_seconds", "reference_metrics", "candidate_metrics", "failures"],
+    "metrics": ["bytes", "mean_ssim", "p05_ssim", "worst_ssim", "worst_frame"],
+    "rows": [
+      ["edit",8,4.095,3.017,[36059393,0.976959919871795,0.9647678000000001,0.95675,150],[112027328,0.9841550608974359,0.9764478,0.96631,151],["bytes"]],
+      ["edit",10,4.095,2.015,[36059393,0.976959919871795,0.9647678000000001,0.95675,150],[88044459,0.981899371794872,0.97127165,0.96627,151],["bytes"]],
+      ["edit",12,4.095,4.468,[36059393,0.976959919871795,0.9647678000000001,0.95675,150],[70731243,0.9798266987179488,0.9664140999999999,0.964435,17],["bytes"]],
+      ["edit",14,4.095,3.87,[36059393,0.976959919871795,0.9647678000000001,0.95675,150],[55150509,0.9775789102564104,0.9627995,0.960124,13],["bytes","ssim.p05"]],
+      ["edit",16,4.095,4.275,[36059393,0.976959919871795,0.9647678000000001,0.95675,150],[43297460,0.9756373846153846,0.9598845,0.95767,9],["bytes","ssim.mean","ssim.p05"]],
+      ["edit",18,4.095,8.956,[36059393,0.976959919871795,0.9647678000000001,0.95675,150],[33715472,0.9736142115384615,0.95807255,0.955434,149],["ssim.mean","ssim.p05","ssim.worst"]],
+      ["promo",20,4.133,7.022,[2724248,0.9967357129094412,0.99612685,0.995569,718],[5607418,0.9968639421965318,0.99625685,0.99616,718],["bytes"]],
+      ["promo",22,4.133,4.405,[2724248,0.9967357129094412,0.99612685,0.995569,718],[4105668,0.9967290867052024,0.995991,0.995825,718],["bytes","ssim.mean","ssim.p05"]],
+      ["promo",23,4.133,3.13,[2724248,0.9967357129094412,0.99612685,0.995569,718],[3262426,0.9966009084778421,0.995853,0.995736,718],["bytes","ssim.mean","ssim.p05"]],
+      ["promo",24,4.133,3.127,[2724248,0.9967357129094412,0.99612685,0.995569,718],[2866640,0.9965010635838152,0.995677,0.995594,718],["bytes","ssim.mean","ssim.p05"]],
+      ["promo",25,4.133,3.065,[2724248,0.9967357129094412,0.99612685,0.995569,718],[2577209,0.9964031946050096,0.995499,0.995362,570],["ssim.mean","ssim.p05","ssim.worst"]],
+      ["promo",26,4.133,3.193,[2724248,0.9967357129094412,0.99612685,0.995569,718],[2306906,0.9962126454720617,0.99529785,0.995158,570],["ssim.mean","ssim.p05","ssim.worst"]]
+    ]
+  },
   "runs": {
     "paired03-counters": {"metadata":{"versions":"cf1284c RTX5060Ti driver610.88 skia144.1 ffmpeg8.1.2 numpy2.5.4","power":"Balanced","clocks":"Start C,graphics MHz,memory MHz: 57, 2610, 13801","temperatures":"See clocks"},"arms":["bench.workloads:baseline","bench.workloads:current"],"args":["check","counters"],"cold":[[2919.969,1074.49],[2893.296,1077.059],[2942.536,997.254],[3053.887,978.401],[3440.053,1025.888]],"warm":[[2508.601,389.477],[3070.215,564.805],[3056.68,351.203],[3272.747,355.646],[2662.892,373.573]]},
     "paired03-promo": {"metadata":{"versions":"cf1284c RTX5060Ti driver610.88 skia144.1 ffmpeg8.1.2 numpy2.5.4","power":"Balanced","clocks":"Start C,graphics MHz,memory MHz: 51, 2662, 13801","temperatures":"See clocks"},"arms":["bench.workloads:baseline","bench.workloads:current"],"args":["check","marketing/promo.json"],"cold":[[1883.608,1122.726],[1495.037,1021.927],[1491.416,951.265],[2299.279,1236.375],[1554.514,1010.312]],"warm":[[838.857,214.057],[807.155,232.212],[868.536,205.26],[884.921,207.354],[778.043,226.614]]},

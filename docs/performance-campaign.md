@@ -30,8 +30,8 @@ IDs match the original review. Each row names the experiment and its comparison.
 | 19 | Inject pixel, alpha and timing differences to test detection | Keep, 18 tests passed |
 | 03 | Compare readbacks, warnings and time on counters and promo | Keep. Both warm checks hit target. |
 | 01 | Edit one tagline and compare reused spans with full export | Hold. 156 default mismatches. |
-| 02 | Compare x264 and hardware encode at matched decoded quality and size | Testing NVENC |
-| 04 | Measure active-layer indexing on 2,000 layers and short scenes | Pending |
+| 02 | Compare x264 and hardware encode at matched decoded quality and size | Reject tested NVENC settings |
+| 04 | Measure active-layer indexing on 2,000 layers and short scenes | Testing sparse timelines |
 | 05 | Reuse static backgrounds and test masks, blends and camera changes | Pending |
 | 06 | Sweep worker counts on cold and warm 2D, footage and 3D jobs | Pending |
 | 07 | Compare GPU media handoff with current I420 path on two clips | Pending |
@@ -95,6 +95,10 @@ python -m pytest -q tests/test_frame_order.py tests/test_paired.py tests/test_fi
 ### Tagline edit
 
 **01 — Hold.** Changed “diff” to “edit” and replaced I420 frames 45–113 of 1,038. The default path disagreed with 156 frames of the new full render, starting at 731. The isolated control matched every frame and only 68 source frames changed. One isolated update took 0.447 s versus 9.087 s to redraw and compare all frames. These exploratory times exclude encoding. Raw frame storage was 3,228,595,200 bytes. No reuse enabled.
+
+### Encoder screen
+
+**02 — Keep x264.** None of 12 H.264 NVENC P7 settings passed both file size and decoded SSIM criteria. The smallest tested quality pass on footage took 70.7 MB versus 36.1 MB for x264, and the promo took 5.61 MB versus 2.72 MB. All smaller-than-reference files lost quality on all three metrics. The screen used identical uncompressed frames, left chroma siting and no audio. An initial center-sited trial was discarded. No speed claim or codec change.
 
 ### Earlier validation trial
 
