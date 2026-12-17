@@ -28,7 +28,7 @@ IDs match the original review. Each row names the experiment and its comparison.
 | 17 | Hash repeated and shuffled promo frames before encoding | Keep isolated control. Hold frame reuse. |
 | 18 | Repeat cold and warm promo, edit and stress benchmarks | Keep, six calibration checks passed |
 | 19 | Inject pixel, alpha and timing differences to test detection | Keep, 18 tests passed |
-| 03 | Compare readbacks, warnings and time on counters and promo | Testing cropped reads and layout reuse |
+| 03 | Compare readbacks, warnings and time on counters and promo | Keep. Both warm checks hit target. |
 | 01 | Edit one tagline and compare reused spans with full export | Pending |
 | 02 | Compare x264 and hardware encode at matched decoded quality and size | Pending |
 | 04 | Measure active-layer indexing on 2,000 layers and short scenes | Pending |
@@ -81,7 +81,18 @@ python -m pytest -q tests/test_frame_order.py tests/test_paired.py tests/test_fi
 | Edit, high quality | 5,548 ± 202 ms | 4,499 ± 369 ms |
 | Promo, high quality | 7,261 ± 638 ms | 4,940 ± 227 ms |
 
-### Validation trial
+### Readback candidate
+
+**03 — Keep.** Read only the text rectangle, skip unused reads and reuse the complete layout at consecutive identical timestamps. Checked every top-level example, the promo and the 100-counter scene against `cf1284c`. All 40 diagnostic records matched in normal GPU mode and with resources cleared before each draw. Five new CPU tests and seven targeted GPU tests passed. All four comparisons passed the timing criteria. Warm runs reached the 3–10× goal and cold runs improved but fell short. Each median speedup uses five paired ratios.
+
+| Check | Baseline median | Candidate median | Paired speedup |
+|---|---|---|---|
+| 100 counters, warm | 3,057 ms | 374 ms | 7.13× |
+| Promo, warm | 839 ms | 214 ms | 3.92× |
+| 100 counters, cold | 2,943 ms | 1,026 ms | 2.95× |
+| Promo, cold | 1,555 ms | 1,022 ms | 1.57× |
+
+### Earlier validation trial
 
 **Correctness prerequisite.** A partially covered label could name a foreground cover as the background responsible for low contrast. Reproduced on `27905ad`, corrected separately in `cf1284c`. Compare optimization diagnostics against that corrected parent.
 
