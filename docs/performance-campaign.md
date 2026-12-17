@@ -32,14 +32,14 @@ IDs match the original review. Each row names the experiment and its comparison.
 | 01 | Edit one tagline and compare reused spans with full export | Hold. 156 default mismatches. |
 | 02 | Compare x264 and hardware encode at matched decoded quality and size | Reject tested NVENC settings |
 | 04 | Measure active-layer indexing on 2,000 layers and short scenes | Hold. Dense fallback needs investigation. |
-| 05 | Reuse static backgrounds and test masks, blends and camera changes | Pending |
-| 06 | Sweep worker counts on cold and warm 2D, footage and 3D jobs | Pending |
+| 05 | Reuse static backgrounds and test masks, blends and camera changes | Hold. Eligible clips matched, controls drifted. |
+| 06 | Sweep worker counts on cold and warm 2D, footage and 3D jobs | Hold. Worker rankings changed. |
 | 07 | Compare GPU media handoff with current I420 path on two clips | Pending |
 | 08 | Batch glyphs and compare split text at subpixel boundaries | Pending |
 | 09 | Pipeline readback and compare transparent motion blur | Pending |
-| 10 | Time mesh uploads and GPU stalls on model and import scenes | Pending |
+| 10 | Time mesh uploads and GPU stalls on model and import scenes | Reject mesh cache rewrite. |
 | 11 | Measure bounded CPU blur against full effects on split text | Pending |
-| 12 | Repeat check and look in one session, then replace an asset | Hold. Stale image reproduced. |
+| 12 | Repeat check and look in one session, then replace an asset | Keep still-image freshness fix. Hold session expansion. |
 | 13 | Compare scene patches with full reload after cue and font edits | Reject parse-only shortcut. |
 | 14 | Compare edit previews with full checks for missed defects | Pending |
 | 15 | Validate stage profiles against wall time and measure overhead | Pending |
@@ -108,9 +108,18 @@ python -m pytest -q tests/test_frame_order.py tests/test_paired.py tests/test_fi
 - At 480 px wide the warm sparse preview improved from 341 ms to 254 ms for the entire sequence, 1.34× paired. Cold timings remained inconclusive after 15 pairs. The short control recorded no conclusive change. Dense warm timings after 15 pairs were 3.65 s versus 4.32 s. The apparent loss failed the noise threshold but the confidence interval favored the original. Withdrew the prototype pending investigation.
 - Reproduce the dense fixture with `bench.stress.layers_2000()`. The short control takes its first 16 layers. For sparse, set each zero-based layer i to start at `(i % 119) / 30` for `1 / 30` second with y at `60 + 24 * (i // 50)`, removing its enter motion. Time all frames with `bench.workloads` operation `preview`.
 
+### Composites and workers
+
+- **05 · Hold.** Snapshot two settled layers and draw the rest over them. Explainer frames 66–179 had 113 hits. The opaque and transparent held-layer fixtures without blur each had 14 hits on frames 15–29. Exact RGBA and I420 across normal, shuffled and two-chunk draws in both GPU modes. Zero-hit controls still drifted on default GPU draws (camera 180/180, promo frames 720–887 up to 158/168). Isolation removed drift. No speed claim.
+- **06 · Hold.** High-quality MP4 screen, seconds cold/warm per worker count. Promo 1 worker 16.94/6.68 and 4 workers 6.68/8.33. Edit 1 worker 18.34/14.72 and 2 workers 7.20/12.65. Model 1 worker 18.90/13.19 and 6 workers 5.93/16.28. All 12 frame counts passed. Single passes show unstable rankings. Order drift blocks changing defaults.
+
+### 3D costs
+
+- **10 · Reject mesh cache rewrite.** Warm frame 0, then time 100 evenly spaced GPU RGBA draws. Model median/p95 6.85/40.16 ms, import 7.25/12.60 ms. Wrapping gl3d._buffers with perf_counter_ns measured just 2.55/1392 ms and 1.03/798 ms respectively, four and one allocations, no vertex rewrites. Under 0.2% host time. Readback includes GPU waits. Device-side attribution needs GPU timers.
+
 ### Agent edit loop
 
-- **12 — Hold expansion.** On CPU, replacing a 48×32 BMP while retaining path, length and timestamp left the previous red preview in a warm process. A fresh process and cache clearing both produced the new blue image. All check diagnostics matched. Reuse needs an asset freshness check.
+- **12 — Hold expansion.** On CPU, replacing a 48×32 BMP while retaining path, length and timestamp left the previous red preview in a warm process. A fresh process and cache clearing both produced the new blue image. All check diagnostics matched. Fixed still-image and SVG lookups across new renderers using source bytes. Each process cache holds up to 64 keys of at most 1 MiB each, excluding decoded data and paths. Larger files skip that cache. Each renderer holds up to 64 stills and 64 bitmaps, assuming files stay fixed during rendering. No change to video, model, audio or font versioning. All 17 freshness tests and a CPU check/contact-sheet red → blue → red sequence passed. Flipbook check clean, boxed sheet inspected. Parent and candidate hashes matched for all 180 frames each of flipbook, vector and confetti in RGBA and I420, normal and isolated GPU.
 - **13 — Keep full reload.** Over 15 paired CPU batches, patching a parsed specification and rebuilding the scene won only 7 times for each edit. Median patch versus reload was 23.19 versus 22.39 ms for a cue change, 24.94 versus 22.58 ms for a font change. Sampled properties, timing and diagnostics matched. No pixel equivalence claim.
 
 ### Earlier validation trial

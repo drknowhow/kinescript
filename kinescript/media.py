@@ -233,16 +233,29 @@ def yuv_matrix(info: dict):
     return skia.kRec709_YUVColorSpace if w >= 1280 or h > 576 else skia.kRec601_YUVColorSpace
 
 
+# Key the cross-request cache on the bytes actually decoded. Files copied in place
+# can have the same path, timestamp and size. Keep at most 64 MiB of source keys
+# per cache. Larger assets still benefit from the renderer's own bounded cache.
+_MAX_ASSET_KEY = 1 << 20
+
+
+def _asset_bytes(src: str, kind: str) -> bytes:
+    try:
+        return Path(src).read_bytes()
+    except FileNotFoundError:
+        raise MediaError(f"{kind} not found: {src}") from None
+
+
 def image(src: str) -> skia.Image:
     """The decoded image, once per file version. An svg comes as pixels: drawn at its own size times the whole number
     that takes its longer side to 512 px or more (at most 4096), for a model's texture or a particle's sprite."""
-    return _image(*_version(src))
+    data = _asset_bytes(src, "image")
+    return (_image if len(data) <= _MAX_ASSET_KEY else _decode_image)(src, data)
 
 
-@lru_cache(maxsize=64)
-def _image(src: str, mtime: int, size: int) -> skia.Image:
+def _decode_image(src: str, data: bytes) -> skia.Image:
     if src.lower().endswith(".svg"):
-        v = vector(src)
+        v = _vector_data(src, data)
         longest = max(v.w, v.h)
         k = min(max(1, math.ceil(512 / longest)), 4096 / longest)
         surf = skia.Surface.MakeRaster(skia.ImageInfo.MakeN32Premul(max(1, round(v.w * k)), max(1, round(v.h * k))))
@@ -250,13 +263,13 @@ def _image(src: str, mtime: int, size: int) -> skia.Image:
         c.scale(surf.width() / v.w, surf.height() / v.h)
         c.drawPicture(v.picture)
         return surf.makeImageSnapshot()
-    data = Path(src).read_bytes() if Path(src).exists() else None
-    if data is None:
-        raise MediaError(f"image not found: {src}")
     img = skia.Image.MakeFromEncoded(skia.Data.MakeWithCopy(data))
     if img is None:
         raise MediaError(f"cannot decode image {src} (png, jpg, webp, gif, bmp and svg are supported)")
     return img
+
+
+_image = lru_cache(maxsize=64)(_decode_image)
 
 
 def still(src: str) -> skia.Image | Vector:
@@ -306,14 +319,14 @@ def _xlink(tag: re.Match) -> bytes:
 
 def vector(src: str) -> Vector:
     """The svg file src as a vector drawing, once per file version."""
-    return _vector(*_version(src))
+    return _vector_data(src, _asset_bytes(src, "svg"))
 
 
-@lru_cache(maxsize=64)
-def _vector(src: str, mtime: int, size: int) -> Vector:
-    data = Path(src).read_bytes() if Path(src).exists() else None
-    if data is None:
-        raise MediaError(f"svg not found: {src}")
+def _vector_data(src: str, data: bytes) -> Vector:
+    return (_vector if len(data) <= _MAX_ASSET_KEY else _decode_vector)(src, data)
+
+
+def _decode_vector(src: str, data: bytes) -> Vector:
     try:
         root = ET.fromstring(data)
     except ET.ParseError as e:
@@ -335,6 +348,9 @@ def _vector(src: str, mtime: int, size: int) -> Vector:
     c.clipRect(skia.Rect.MakeWH(w, h))  # what lies outside its viewport is not shown, as in a browser
     dom.render(c)
     return Vector(rec.finishRecordingAsPicture(), w, h, undrawn)
+
+
+_vector = lru_cache(maxsize=64)(_decode_vector)
 
 
 FRAME_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".svg")  # the files a folder of frames is read for
