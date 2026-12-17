@@ -25,9 +25,9 @@ IDs match the original review. Each row names the experiment and its comparison.
 
 | ID | Test | Decision |
 |---|---|---|
-| 17 | Hash repeated and shuffled promo frames before encoding | Drift confirmed, fix open |
-| 18 | Repeat cold and warm promo, edit and stress benchmarks | Pending |
-| 19 | Inject pixel, alpha and timing differences to test detection | Pending |
+| 17 | Hash repeated and shuffled promo frames before encoding | Keep isolated control. Hold frame reuse. |
+| 18 | Repeat cold and warm promo, edit and stress benchmarks | Calibrating |
+| 19 | Inject pixel, alpha and timing differences to test detection | Keep, 18 tests passed |
 | 03 | Compare readbacks, warnings and time on counters and promo | Partial, hold |
 | 01 | Edit one tagline and compare reused spans with full export | Pending |
 | 02 | Compare x264 and hardware encode at matched decoded quality and size | Pending |
@@ -59,7 +59,20 @@ Yep conditionally approved the initial plan on 2026-12-17. The criteria above in
 
 ### First experiments
 
-- **17 — Hold reuse.** Fresh GPU renderers drew promo frames 0–887 twice and shuffled 720–887 with seed 17. Compared immediate copies at 731, 750, 786, 800, 820, 881 and 887. All seven repeated RGBA samples differed by up to two levels. Blocking and asynchronous I420 also varied. Conversion alone cannot explain it. Next isolate text and effects separately.
+- **17 — Keep an isolated reference.** GPU drift reproduced on static “288” and the promo counter at size 260. Hiding only the large counter eliminated the drift. Sharing typefaces passed eight same-order comparisons but failed four of five probes after shuffling or splitting. Outlines changed edge values by up to 167 levels. Reject both changes.
+- **17 — Production reuse on hold.** Fresh processes rendered frames 720–887 in order, shuffled and in two chunks. The shuffled run differed on 151 RGBA and 148 I420 frames. Both split runs differed on 84. Resetting GPU resources per frame eliminated all differences across all 1,038 frames in both formats. This control took 1.63 s versus 0.92 s in an exploratory section run. Use it for comparisons only. Default rendering remains unchanged.
+- **19 — Keep.** All 18 fidelity tests passed, including a one-byte change under transparency, high-depth ProRes alpha, SSIM regressions, timestamps, color tags and audio start offsets. Stream offsets cannot detect misplaced sounds inside the track.
+
+Reproduce from the repository root with the project Python.
+
+```sh
+python -m bench.frame_order marketing/promo.json --first 720 --end 888
+python -m bench.frame_order marketing/promo.json --isolate
+python -m pytest -q tests/test_frame_order.py tests/test_paired.py tests/test_fidelity.py
+```
+
+### Validation trial
+
 - **03 — Partial.** In-memory trial before review. Move the overlap check before full readback and skip unused draws for unobstructed boxed or unfilled text. One warm-up then five alternating pairs, excluding scene load. All diagnostic objects matched. Promo reads fell 72 → 27 and counters 200 → 100. Below the 3× goal. Retest after 17–19 before adoption.
 
 | Check | Baseline seconds | Trial seconds | Median gain |
