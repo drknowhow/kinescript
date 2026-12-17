@@ -29,8 +29,8 @@ IDs match the original review. Each row names the experiment and its comparison.
 | 18 | Repeat cold and warm promo, edit and stress benchmarks | Keep, six calibration checks passed |
 | 19 | Inject pixel, alpha and timing differences to test detection | Keep, 18 tests passed |
 | 03 | Compare readbacks, warnings and time on counters and promo | Keep. Both warm checks hit target. |
-| 01 | Edit one tagline and compare reused spans with full export | Pending |
-| 02 | Compare x264 and hardware encode at matched decoded quality and size | Pending |
+| 01 | Edit one tagline and compare reused spans with full export | Hold. 156 default mismatches. |
+| 02 | Compare x264 and hardware encode at matched decoded quality and size | Testing NVENC |
 | 04 | Measure active-layer indexing on 2,000 layers and short scenes | Pending |
 | 05 | Reuse static backgrounds and test masks, blends and camera changes | Pending |
 | 06 | Sweep worker counts on cold and warm 2D, footage and 3D jobs | Pending |
@@ -91,6 +91,10 @@ python -m pytest -q tests/test_frame_order.py tests/test_paired.py tests/test_fi
 | Promo, warm | 839 ms | 214 ms | 3.92× |
 | 100 counters, cold | 2,943 ms | 1,026 ms | 2.95× |
 | Promo, cold | 1,555 ms | 1,022 ms | 1.57× |
+
+### Tagline edit
+
+**01 — Hold.** Changed “diff” to “edit” and replaced I420 frames 45–113 of 1,038. The default path disagreed with 156 frames of the new full render, starting at 731. The isolated control matched every frame and only 68 source frames changed. One isolated update took 0.447 s versus 9.087 s to redraw and compare all frames. These exploratory times exclude encoding. Raw frame storage was 3,228,595,200 bytes. No reuse enabled.
 
 ### Earlier validation trial
 
