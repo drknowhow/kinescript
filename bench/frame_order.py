@@ -26,6 +26,11 @@ def draw(scene, indices, fmt, isolate):
             for n in indices:
                 if isolate:
                     assert r.gr is not None  # backend="gpu" requires a context
+                    if fmt == "i420":
+                        # frames_i420 queues one readback ahead of the consumer.
+                        import skia
+                        r.gr.submit(skia.GrSyncCpu.kYes)
+                        r.gr.checkAsyncWorkCompletion()
                     r.gr.freeGpuResources()
                 yield n
 

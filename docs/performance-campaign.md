@@ -2,6 +2,8 @@
 
 Cod campaign `kinescript-speed` · Active · Baseline `27905ad` · 2026-12-17
 
+**19/19 decisions recorded. Release checks in progress.** The measured win is faster text validation. Retain the corrected contrast attribution and still-image freshness fixes. Export and incremental-edit targets remain unmet. Default large-glyph GPU drift still limits frame reuse.
+
 ## Decision rules
 
 - Aim for 2–3× faster high-quality exports, 5–20× faster local edits, 3–10× faster complex checks and warm previews under 100 ms. These are campaign targets.
@@ -34,16 +36,16 @@ IDs match the original review. Each row names the experiment and its comparison.
 | 04 | Measure active-layer indexing on 2,000 layers and short scenes | Hold. Dense fallback needs investigation. |
 | 05 | Reuse static backgrounds and test masks, blends and camera changes | Hold. Eligible clips matched, controls drifted. |
 | 06 | Sweep worker counts on cold and warm 2D, footage and 3D jobs | Hold. Worker rankings changed. |
-| 07 | Compare GPU media handoff with current I420 path on two clips | Pending |
-| 08 | Batch glyphs and compare split text at subpixel boundaries | Pending |
-| 09 | Pipeline readback and compare transparent motion blur | Pending |
+| 07 | Compare GPU media handoff with current I420 path on two clips | Hold. No reliable CUDA export gain. |
+| 08 | Batch glyphs and compare split text at subpixel boundaries | Hold. Small gains limited to long strings. |
+| 09 | Pipeline readback and compare transparent motion blur | Hold. Exact alpha, no speed gain. |
 | 10 | Time mesh uploads and GPU stalls on model and import scenes | Reject mesh cache rewrite. |
-| 11 | Measure bounded CPU blur against full effects on split text | Pending |
+| 11 | Measure bounded CPU blur against full effects on split text | Keep existing CPU bounds. |
 | 12 | Repeat check and look in one session, then replace an asset | Keep still-image freshness fix. Hold session expansion. |
 | 13 | Compare scene patches with full reload after cue and font edits | Reject parse-only shortcut. |
-| 14 | Compare edit previews with full checks for missed defects | Pending |
-| 15 | Validate stage profiles against wall time and measure overhead | Pending |
-| 16 | Compare automatic choices with manual winners on unseen scenes | Pending |
+| 14 | Compare edit previews with full checks for missed defects | Keep full checks. Warm draws already meet target. |
+| 15 | Validate stage profiles against wall time and measure overhead | Keep profiling opt-in. Overhead inconclusive. |
+| 16 | Compare automatic choices with manual winners on unseen scenes | Hold automatic retuning. |
 
 ## Evidence
 
@@ -56,6 +58,12 @@ Windows, RTX 5060 Ti, Python 3.14.4. Exploratory measurements only.
 ## Review
 
 Yep conditionally approved the initial plan on 2026-12-17. The criteria above incorporate the review. Yep reviewed the revised criteria and accepted the isolated promo reference for non-reuse experiments. The restrictions above reflect that review. Final diff review and GitHub publication remain open.
+
+### Release checks
+
+- Yep flagged the I420 stream's queued readback. The isolated diagnostic now waits for outstanding work before freeing resources. Production GPU behavior is unchanged. Repeated, shuffled and two-chunk hashes match across 180 frames each of flipbook, vector and confetti in both formats.
+- Run `python -m pytest -q --ignore=scratch` from the repository root. Untracked scratch copies otherwise collide with test discovery. All tracked tests live under tests/.
+- Hardware coverage is limited to this Windows CPU and NVIDIA GPU. Non-NVIDIA GPU behavior remains unverified.
 
 ### First experiments
 
@@ -113,6 +121,17 @@ python -m pytest -q tests/test_frame_order.py tests/test_paired.py tests/test_fi
 - **05 · Hold.** Snapshot two settled layers and draw the rest over them. Explainer frames 66–179 had 113 hits. The opaque and transparent held-layer fixtures without blur each had 14 hits on frames 15–29. Exact RGBA and I420 across normal, shuffled and two-chunk draws in both GPU modes. Zero-hit controls still drifted on default GPU draws (camera 180/180, promo frames 720–887 up to 158/168). Isolation removed drift. No speed claim.
 - **06 · Hold.** High-quality MP4 screen, seconds cold/warm per worker count. Promo 1 worker 16.94/6.68 and 4 workers 6.68/8.33. Edit 1 worker 18.34/14.72 and 2 workers 7.20/12.65. Model 1 worker 18.90/13.19 and 6 workers 5.93/16.28. All 12 frame counts passed. Single passes show unstable rankings. Order drift blocks changing defaults.
 
+### Media and alpha
+
+- **07 · Hold.** In the VideoSource FFmpeg pump on edit, insert `-hwaccel cuda -hwaccel_output_format cuda` before input, prepend `hwdownload,format=nv12,` to the filter chain. Also screen d3d11va/d3d11. Both matched all 312 rendered I420 frames across two clips. One-worker high export versus software decode over 15 CUDA pairs per mode gave 1.005× cold and 1.033× warm. Both savings intervals span zero. These paths download to host memory. Direct texture handoff needs a different interface from the FFmpeg pipe and remains untested.
+
+- **09 · Hold.** Double-buffer async readback after straightening RGBA for motion blur. Held transparent fixture (six samples, 36 frames) and blur-alpha (126 frames) matched raw bytes in normal and shuffled order on both default and isolated GPU runs. Decoded ProRes alpha and probe metadata matched. Fifteen alternating in-process MOV pairs each, including encoder startup. Median paired speedups 0.975× and 1.001×. Neither justifies more complexity.
+
+### CPU text screens
+
+- **08 · Hold.** The renderer already batches homogeneous glyphs. An in-memory shortcut skipping extra per-unit work matched 552 CPU comparisons including 63 subpixel boundary cases, fractional scales, animated offsets and fallback. Median ms baseline → trial for 32 characters 0.402 → 0.421, 256 characters 2.045 → 1.882, 256 animated 2.087 → 1.869 and rotated fallback 3.491 → 3.581. Exploratory long-string gain only. No GPU or end-to-end claim.
+- **11 · Keep current bounds.** Compare CPU renders to a renderer with `_blur_bounds = lambda *args: None`. Ten alternating warm pairs per scene. Bounded won 20/20. Median paired speedup 3.15× on 320×180 transparent stroked italic split text (frames 0, 7, 19, 38) and 1.55× on sweep at 0.25 scale (15, 45, 75, 105). Eight exact RGBA comparisons, 41 bounded operations, three regression cases passed in `tests/test_rendering.py::test_blurred_letters_match_their_unbounded_layer`. Existing benefit only.
+
 ### 3D costs
 
 - **10 · Reject mesh cache rewrite.** Warm frame 0, then time 100 evenly spaced GPU RGBA draws. Model median/p95 6.85/40.16 ms, import 7.25/12.60 ms. Wrapping gl3d._buffers with perf_counter_ns measured just 2.55/1392 ms and 1.03/798 ms respectively, four and one allocations, no vertex rewrites. Under 0.2% host time. Readback includes GPU waits. Device-side attribution needs GPU timers.
@@ -121,6 +140,13 @@ python -m pytest -q tests/test_frame_order.py tests/test_paired.py tests/test_fi
 
 - **12 — Hold expansion.** On CPU, replacing a 48×32 BMP while retaining path, length and timestamp left the previous red preview in a warm process. A fresh process and cache clearing both produced the new blue image. All check diagnostics matched. Fixed still-image and SVG lookups across new renderers using source bytes. Each process cache holds up to 64 keys of at most 1 MiB each, excluding decoded data and paths. Larger files skip that cache. Each renderer holds up to 64 stills and 64 bitmaps, assuming files stay fixed during rendering. No change to video, model, audio or font versioning. All 17 freshness tests and a CPU check/contact-sheet red → blue → red sequence passed. Flipbook check clean, boxed sheet inspected. Parent and candidate hashes matched for all 180 frames each of flipbook, vector and confetti in RGBA and I420, normal and isolated GPU.
 - **13 — Keep full reload.** Over 15 paired CPU batches, patching a parsed specification and rebuilding the scene won only 7 times for each edit. Median patch versus reload was 23.19 versus 22.39 ms for a cue change, 24.94 versus 22.58 ms for a font change. Sampled properties, timing and diagnostics matched. No pixel equivalence claim.
+
+- **14 · Reject preview-only validation.** Warm a GPU renderer at width 480 on frame 0. Time 100 evenly spaced frame calls including readback. Hello median/p95 0.66/3.41 ms and promo 1.21/3.84 ms, below 100 ms for drawing alone. Excludes loading, transport and PNG encoding. On a 160×90 CPU scene at 30 fps with text “Test” size 20, change x from 60 to 5 only after 1 s. Frames 0 and 15 matched the original while frame 45 differed. Full check caught text-offscreen at 1–2 s.
+
+### Stage timing and automatic selection
+
+- **15 · Keep profiling opt-in.** Time setup, next I420 frame, FFmpeg pipe write and close on single-process standard exports after one warmup. Five alternating pairs per scene. Median stage milliseconds 6/325/164/79 on hello and 8/2047/225/67 on edit. Per-run totals within 0.034% of elapsed time. Timer-on versus timer-off savings intervals included zero (−27 to +666 ms and −536 to +735 ms). This measures host waits with overlapping stages. No default instrumentation or overhead claim.
+- **16 · Hold automatic retuning.** One high-quality screen each, default then one then two workers. Seconds for fog 3.89/2.84/2.01 (default six), charts 0.94/0.82/0.76 (one), transitions 3.14/2.38/3.74 (one). Frame counts matched across all nine exports. Output sizes varied by worker count. Two workers did not win consistently, and 17 still blocks promotion. No new selector.
 
 ### Earlier validation trial
 
