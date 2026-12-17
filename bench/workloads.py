@@ -44,8 +44,19 @@ def _run(root, operation, scene, workers=None):
             raise RuntimeError(result["issues"][:3])
         raw = json.dumps(result, sort_keys=True).encode()
         return {"diagnostics_sha256": hashlib.sha256(raw).hexdigest()}
+    if operation == "preview":
+        # Include scene loading, renderer setup, drawing and readback of every frame.
+        from kinescript.render import Renderer
+        loaded = k.load(src)
+        try:
+            renderer = Renderer(loaded, scale=480 / loaded.w)
+            for n in range(loaded.frames):
+                renderer.frame(n)
+            return {"frames": loaded.frames, "backend": renderer.backend}
+        finally:
+            loaded.close()
     if operation != "export":
-        raise ValueError("choose check or export")
+        raise ValueError("choose check, preview or export")
     with tempfile.TemporaryDirectory() as folder:
         dest = Path(folder) / "video.mp4"
         result = output.render(src, str(dest), quality="high", workers=int(workers) if workers else None)
