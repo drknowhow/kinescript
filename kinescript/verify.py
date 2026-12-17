@@ -932,12 +932,16 @@ def check(src, step: float = 0.25, safe: float = 0.05, brand_strict: bool = Fals
         if not over and (not b.get("fill") or layer.raw.get("box")):
             continue
         box = (l, t, rr, bb)
-        if over and r.boxes is not boxes:  # a preceding layer's check changed the surface
-            r.draw(T)
-        full = _pixels(r, box) if over else None
-        r.draw(T, stop_at=layer.id)
-        buf = _pixels(r, box)
-        if full is not None and _covered(r, layer, T, box, full, buf):
+        try:
+            if over and r.boxes is not boxes:  # a preceding layer's check changed the surface
+                r.draw(T)
+            full = _pixels(r, box) if over else None
+            r.draw(T, stop_at=layer.id)
+            buf = _pixels(r, box)
+            covered = full is not None and _covered(r, layer, T, box, full, buf)
+        except (ValueError, RuntimeError, OSError) as e:
+            return broke(e, T)
+        if covered:
             add("warning", "text-hidden", layer.id, T, f"text is covered by '{over}', a later layer drawn on top of "
                 f"it: none of it shows at {T:.2f}s",
                 f"move '{layer.id}' after '{over}' in the layer list (later layers draw on top), or move one of them")

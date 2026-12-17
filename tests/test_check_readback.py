@@ -86,6 +86,18 @@ def test_same_time_counters_leave_full_draw_boxes_for_hidden_check(reads):
     assert len(set(reads[2:])) == 1
 
 
+def test_pixel_read_failure_is_a_render_diagnostic(monkeypatch):
+    def fail(*args):
+        raise RuntimeError("could not read text pixels")
+
+    monkeypatch.setattr(verify, "_pixels", fail)
+    result = verify.check({"canvas": dict(w=480, h=240, fps=30, duration=2),
+                           "layers": [_label(), _cover()]})
+    assert not result["ok"]
+    assert any(i["code"] == "render" and "could not read text pixels" in i["message"]
+               for i in result["issues"])
+
+
 def test_different_sample_time_refreshes_cover_position():
     early = dict(id="early", type="counter", value=42, x=80, y=40, size=28,
                  fill="#ffffff", dur=1)
