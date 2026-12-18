@@ -654,6 +654,10 @@ class Renderer:
         self.boxes: dict[str, dict] = {}
         self.letters: dict[str, list] = {}  # tracking, a text on a path: its letters' rects, as boxes has its own
         self._tf: dict = {}
+        # Snapshot stills on first use in this render. A new renderer checks the file's
+        # contents again, without reading every file on every frame.
+        self._asset = functools.lru_cache(maxsize=64)(media.still)
+        self._bitmap = functools.lru_cache(maxsize=64)(media.image)
         self._layouts: dict = {}
         self._fonts: dict = {}
         self._shaped: dict = {}  # (typeface, size, text, rtl) -> how _draw_pieces draws it (_pieces)
@@ -1531,7 +1535,7 @@ class Renderer:
         img = None
         if isinstance(m, str):
             try:
-                img = media.image(m)
+                img = self._bitmap(m)
             except media.MediaError:  # check reports it (media-missing, bad-media); it wipes by the gradient instead
                 m = None
         if img is not None:
@@ -2636,7 +2640,7 @@ class Renderer:
             c.drawPath(hp, sp)
 
     def _draw_image(self, c, L, t, T, g, box, reveal, mods):
-        img = media.still(L.src)
+        img = self._asset(L.src)
         if L.seq is None:
             self._content(c, L, g, box, img, img.width(), img.height())
             return
@@ -2645,17 +2649,16 @@ class Renderer:
         q = L.seq
         k = q.at(t, float(L.raw.get("fps", media.SEQUENCE_FPS)), L.raw.get("loop", True))
         if q.files is not None:
-            img = media.still(q.files[k])
+            img = self._asset(q.files[k])
             self._content(c, L, g, box, img, img.width(), img.height())
             return
         w, h = img.width() / q.cols, img.height() / q.rows
         self._content(c, L, g, box, img, w, h, skia.Rect.MakeXYWH(k % q.cols * w, k // q.cols * h, w, h))
 
-    @staticmethod
-    def _natural(L: Layer) -> tuple[float, float]:
+    def _natural(self, L: Layer) -> tuple[float, float]:
         """Image layer L's own size: its image's (an svg's from its width, height and viewBox), its first frame's, or
         a cell of its sheet."""
-        img = media.still(L.src)
+        img = self._asset(L.src)
         if L.seq is not None and L.seq.files is None:
             return img.width() / L.seq.cols, img.height() / L.seq.rows
         return img.width(), img.height()
@@ -2954,7 +2957,7 @@ class Renderer:
         paint = skia.Paint(AntiAlias=True, Color=skia.ColorWHITE)
         h = s / 2
         if L.raw.get("src") is not None:
-            img = media.image(L.src)
+            img = self._bitmap(L.src)
             k = s / max(img.width(), img.height())
             w, ht = img.width() * k, img.height() * k
             return lambda c: c.drawImageRect(img, skia.Rect.MakeXYWH(-w / 2, -ht / 2, w, ht), SAMPLING, paint)

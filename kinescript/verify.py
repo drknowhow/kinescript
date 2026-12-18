@@ -302,10 +302,13 @@ def _behind(boxes: dict, lid: str, a: list, w: int, h: int) -> str | None:
     return best
 
 
-def _pixels(r: Renderer) -> np.ndarray:
-    """What the renderer's surface holds now, premultiplied."""
-    buf = np.empty((r.h, r.w, 4), np.uint8)
-    r.surface.readPixels(r.info, buf, r.w * 4)
+def _pixels(r: Renderer, box: tuple[int, int, int, int]) -> np.ndarray:
+    """Premultiplied pixels inside a clipped text box, in device coordinates."""
+    left, top, right, bottom = box
+    w, h = right - left, bottom - top
+    buf = np.empty((h, w, 4), np.uint8)
+    if r.surface is None or not r.surface.readPixels(r.info.makeWH(w, h), buf, w * 4, left, top):
+        raise RuntimeError("could not read text pixels")
     return buf
 
 
@@ -340,9 +343,9 @@ SHOWS = 8
 def _covered(r: Renderer, layer, T: float, box, full: np.ndarray, under: np.ndarray) -> bool:
     """Whether text `layer` draws something of its own at T (the frame up to and including it differs from the frame
     up to it) and yet none of that is left in the finished frame `full` (the frame without it is the same).
-    `under` is the frame drawn up to the layer; `box` its box as slices."""
+    Both arrays are local to `box`. `under` shows the scene up to the layer."""
     r.draw(T, stop_after=layer.id)
-    ink = (np.abs(_pixels(r)[box].astype(np.int16) - under[box]).max(axis=2) > SHOWS).sum()
+    ink = (np.abs(_pixels(r, box).astype(np.int16) - under).max(axis=2) > SHOWS).sum()
     if ink < 4:
         return False  # it does not stand out from what is behind it: contrast reports that
     was = layer.raw.get("hidden")
@@ -354,7 +357,7 @@ def _covered(r: Renderer, layer, T: float, box, full: np.ndarray, under: np.ndar
             del layer.raw["hidden"]
         else:
             layer.raw["hidden"] = was
-    shown = (np.abs(full[box].astype(np.int16) - _pixels(r)[box]).max(axis=2) > SHOWS).sum()
+    shown = (np.abs(full.astype(np.int16) - _pixels(r, box)).max(axis=2) > SHOWS).sum()
     return shown <= ink * 0.02
 
 
@@ -905,15 +908,19 @@ def check(src, step: float = 0.25, safe: float = 0.05, brand_strict: bool = Fals
     # Text under a later layer, and contrast: render the frame without the text layer and its successors, compare
     # luminance under its box. These read pixels, footage included.
     r.footage = True
+    boxes_at = None
+    boxes = {}
     for layer in scene.all_layers():
         if layer.type not in ("text", "counter") or layer.id in scene.mattes:
             continue
         T = min(layer.t_out - 1e-3, layer.t_in + min(layer.dur * 0.6, 1.5))
-        try:
-            r.draw(T)  # the clips on screen are decoded here; the draws below at T show the same frames
-        except (ValueError, RuntimeError, OSError) as e:
-            return broke(e, T)
-        boxes = r.boxes  # draw() makes a new dict each time
+        # Each draw replaces r.boxes. Retain only the last complete layout, never partial draws.
+        if T != boxes_at:
+            try:
+                r.draw(T)
+            except (ValueError, RuntimeError, OSError) as e:
+                return broke(e, T)
+            boxes_at, boxes = T, r.boxes
         b = boxes.get(layer.id)
         if not b or b["alpha"] < 0.5 or _combined(layer):
             continue
@@ -921,11 +928,20 @@ def check(src, step: float = 0.25, safe: float = 0.05, brand_strict: bool = Fals
         rr, bb = min(r.w, rr), min(r.h, bb)
         if rr - l < 2 or bb - t < 2:
             continue
-        full = _pixels(r)
-        r.draw(T, stop_at=layer.id)
-        buf = _pixels(r)
         over = _over(boxes, layer.id, b["rect"])
-        if over and _covered(r, layer, T, (slice(t, bb), slice(l, rr)), full, buf):
+        if not over and (not b.get("fill") or layer.raw.get("box")):
+            continue
+        box = (l, t, rr, bb)
+        try:
+            if over and r.boxes is not boxes:  # a preceding layer's check changed the surface
+                r.draw(T)
+            full = _pixels(r, box) if over else None
+            r.draw(T, stop_at=layer.id)
+            buf = _pixels(r, box)
+            covered = full is not None and _covered(r, layer, T, box, full, buf)
+        except (ValueError, RuntimeError, OSError) as e:
+            return broke(e, T)
+        if covered:
             add("warning", "text-hidden", layer.id, T, f"text is covered by '{over}', a later layer drawn on top of "
                 f"it: none of it shows at {T:.2f}s",
                 f"move '{layer.id}' after '{over}' in the layer list (later layers draw on top), or move one of them")
@@ -940,13 +956,15 @@ def check(src, step: float = 0.25, safe: float = 0.05, brand_strict: bool = Fals
             rr, bb = min(rr, math.ceil(m["rect"][2])), min(bb, math.ceil(m["rect"][3]))
             if rr - l < 2 or bb - t < 2:
                 continue
-        patch = buf[t:bb, l:rr, :3].reshape(-1, 3).astype(np.float32) / 255
+            buf = buf[t - box[1]:bb - box[1], l - box[0]:rr - box[0]]
+        patch = buf[:, :, :3].reshape(-1, 3).astype(np.float32) / 255
         lin = np.where(patch <= 0.04045, patch / 12.92, ((patch + 0.055) / 1.055) ** 2.4)
         lum = lin @ np.array([0.2126, 0.7152, 0.0722], np.float32)
         fg = C.luminance(tuple(b["fill"]))
         worst = min(C.contrast(fg, float(np.percentile(lum, 10))), C.contrast(fg, float(np.percentile(lum, 90))))
         if worst < 3.0:
-            under = _behind(r.boxes, layer.id, b["rect"], r.w, r.h)
+            # _covered may have just drawn without this text, leaving later layers in r.boxes.
+            under = _behind(boxes, layer.id, b["rect"], r.w, r.h)
             add("warning", "contrast", layer.id, T, f"contrast against what is behind it is {worst:.1f}:1 (want 4.5:1)"
                 + (f"; it overlaps '{under}'" if under else ""),
                 f"move it clear of '{under}', or add a box or a shadow" if under

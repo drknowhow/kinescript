@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kinescript"
-version = "2.5.1"
+version = "2.5.2"
 description = "Render motion graphics, video edits and voice-over from JSON scenes, with checks for agents and a browser editor."
 readme = "README.md"
 license = "MIT"
@@ -64,6 +64,9 @@ dev = [
 
 [project.scripts]
 kine = "kinescript.cli:main"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]  # Import the repository's bench helpers with the pytest entry point.
 
 [tool.setuptools]
 packages = ["kinescript", "kinescript.fonts", "kinescript.editor_ui", "kinescript.brand_ui",
