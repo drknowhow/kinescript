@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## 2.5.2 (2026-12-17)
+
+- `kine check` reads only the text regions it needs and reuses layout information at the same
+  timestamp. In [paired benchmarks](docs/performance-campaign.md), warm checks ran 5.96× faster
+  on 100 counters and 3.78× faster on the promo. These gains apply to validation. Export timings
+  showed no reliable improvement.
+- Contrast warnings now identify the layer behind partially covered text. Failed pixel reads
+  return a render diagnostic.
+- New renders pick up replacement images and SVGs even when their path, file size and modification
+  time stay the same.
 
 - Kinescript Sans is the default font. Text with no `font` and no theme font, the `"sans"` alias, the components'
   body and display faces and the built-in brand now draw in Kinescript Sans instead of Space Grotesk. It has
