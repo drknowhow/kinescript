@@ -65,6 +65,9 @@ dev = [
 [project.scripts]
 kine = "kinescript.cli:main"
 
+[tool.pytest.ini_options]
+pythonpath = ["."]  # Import the repository's bench helpers with the pytest entry point.
+
 [tool.setuptools]
 packages = ["kinescript", "kinescript.fonts", "kinescript.editor_ui", "kinescript.brand_ui",
             "kinescript.avatars"]  # data-only: fonts, *_ui, avatars
