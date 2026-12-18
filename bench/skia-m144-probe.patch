@@ -1,0 +1,46 @@
+diff --git a/src/gpu/ganesh/GrDirectContext.cpp b/src/gpu/ganesh/GrDirectContext.cpp
+index eb5f62a3..12af6148 100644
+--- a/src/gpu/ganesh/GrDirectContext.cpp
++++ b/src/gpu/ganesh/GrDirectContext.cpp
+@@ -0,0 +1 @@
++#include <cstdlib>
+@@ -237,0 +239,5 @@ void GrDirectContext::freeGpuResources() {
++    const char* mode = std::getenv("SKIA_TEST_MODE");
++    if (mode && mode[0] == 'r') {
++        return;
++    }
++
+diff --git a/src/gpu/ganesh/effects/GrDistanceFieldGeoProc.cpp b/src/gpu/ganesh/effects/GrDistanceFieldGeoProc.cpp
+index 49835d2f..f0869542 100644
+--- a/src/gpu/ganesh/effects/GrDistanceFieldGeoProc.cpp
++++ b/src/gpu/ganesh/effects/GrDistanceFieldGeoProc.cpp
+@@ -0,0 +1 @@
++#include <cstdlib>
+@@ -118,0 +120,13 @@ private:
++
++        const char* mode = std::getenv("SKIA_TEST_MODE");
++        if (mode && mode[0] == 'p') {
++            vertBuilder->codeAppendf("%s.x += 275.0;", st.vsOut());
++        }
++        if (mode && (mode[0] == 's' || mode[0] == 'b')) {
++            // Restore the original x coordinates for the width calculation.
++            vertBuilder->codeAppendf("%s.x -= 275.0;", st.vsOut());
++        }
++        if (mode && (mode[0] == 'u' || mode[0] == 'b')) {
++            // Interpolate in the original domain, address the shifted texture.
++            vertBuilder->codeAppendf("%s.x -= 275.0 / 2048.0;", uv.vsOut());
++        }
+@@ -126,0 +141,4 @@ private:
++
++        if (mode && (mode[0] == 'u' || mode[0] == 'b')) {
++            fragBuilder->codeAppend("uv.x += 275.0 / 2048.0;");
++        }
+@@ -139 +157,7 @@ private:
+-        if (isUniformScale) {
++
++        if (mode && mode[0] == 'w' && isUniformScale) {
++            fragBuilder->codeAppend("afwidth = 0.411328125;");
++        } else if (mode && mode[0] == 'y' && isUniformScale) {
++            fragBuilder->codeAppendf(
++                "afwidth = abs(" SK_DistanceFieldAAFactor "*half(dFdy(%s.y)));", st.fsIn());
++        } else if (isUniformScale) {
