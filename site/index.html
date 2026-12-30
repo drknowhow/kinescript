@@ -68,7 +68,7 @@
 
   <section id="speed" aria-labelledby="speed-title">
     <h2 id="speed-title">Fast on a GPU.</h2>
-    <p class="sub">Skia draws on the GPU through a hidden OpenGL context, one per worker. Frames are split into chunks, encoded in parallel and joined without re-encoding, while another ffmpeg process mixes the audio.</p>
+    <p class="sub">Skia draws on the GPU through a hidden OpenGL context, one per worker. A long render is split into chunks, encoded in parallel and joined without re-encoding, while another ffmpeg process mixes the audio.</p>
     <ul class="speed">
       <li><b>2.0 ms</b>median to draw one 1080p frame of the <a href="https://github.com/drknowhow/kinescript/blob/main/docs/promo.mp4">launch video</a> and read it back</li>
       <li><b>290</b>frames per second, rendering the launch video at 1080p with audio</li>

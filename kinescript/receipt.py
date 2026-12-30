@@ -130,7 +130,7 @@ def _tools() -> dict:
 
     from . import media
     try:
-        first = media._ffmpeg_says("-version").splitlines()[0]
+        first = media.version_text().splitlines()[0]
         ff = re.sub(r"^ffmpeg version\s+", "", first).split(" Copyright")[0].strip() or None
     except (OSError, IndexError, AttributeError):
         ff = None
