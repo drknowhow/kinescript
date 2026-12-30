@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.5.3 (2026-12-30)
 
 - Faster exports, with the same frames ([measurements](docs/export-speed-2026-12-30.md)). Frames go to ffmpeg from a
   thread, so drawing no longer waits for the encoder to take them, and `kine render` draws up to 2,000 frames of 2D
