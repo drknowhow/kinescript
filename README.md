@@ -551,9 +551,10 @@ with alpha, 600 caption cues, 200 morphing paths, 50 masks, a stage of 16 layers
 triangles and more), then checks, renders and probes each one in its own process and reports time, peak memory and
 whether the output holds every frame.
 
-Rendering uses Skia on the GPU through a hidden OpenGL context, one per worker process. Frames are split into
+Rendering uses Skia on the GPU through a hidden OpenGL context, one per worker process. A long render is split into
 chunks, encoded in parallel and joined without re-encoding, while another ffmpeg process mixes the audio.
-Within one process, such as the MCP server, the workers stay warm for two minutes between renders.
+`kine render` draws up to 2,000 frames of 2D without footage in one process. The MCP server splits sooner, because
+its workers stay warm for two minutes between renders.
 
 ## Limits
 

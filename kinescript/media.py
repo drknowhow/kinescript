@@ -1,6 +1,7 @@
 """Footage and image access through ffmpeg/ffprobe pipes."""
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import json
 import math
@@ -11,6 +12,7 @@ import queue
 import subprocess
 import threading
 import xml.etree.ElementTree as ET
+from concurrent.futures import Future, ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
@@ -23,6 +25,33 @@ from . import svgdoc
 FFMPEG = shutil.which("ffmpeg") or "ffmpeg"
 FFPROBE = shutil.which("ffprobe") or "ffprobe"
 _NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+# For every ffmpeg and ffprobe that is given no input. One that inherits stdin reads keys from it: under `kine mcp`,
+# a decoder took bytes out of the client's requests, which then failed as "parse error" and were never answered.
+QUIET = {"stdin": subprocess.DEVNULL, "creationflags": _NOWIN}
+PIPE = 1 << 20  # bytes of pipe between a decoder and its reader
+
+
+def _popen_reading(cmd: list[str], size: int):
+    """(process, file its output is read from), with a pipe of PIPE bytes between them. Windows gives
+    subprocess.PIPE a few kilobytes, and a 3 MB frame then takes hundreds of turns between the two."""
+    if os.name != "nt":
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=size, **QUIET)
+        with contextlib.suppress(ImportError, AttributeError, OSError):  # Linux only, and only up to its limit
+            import fcntl
+            fcntl.fcntl(proc.stdout, fcntl.F_SETPIPE_SZ, PIPE)
+        return proc, proc.stdout
+    import _winapi
+    import msvcrt
+    r, w = _winapi.CreatePipe(None, PIPE)
+    out = open(msvcrt.open_osfhandle(r, os.O_RDONLY), "rb", buffering=size)
+    fd = msvcrt.open_osfhandle(w, 0)
+    try:
+        return subprocess.Popen(cmd, stdout=fd, stderr=subprocess.DEVNULL, **QUIET), out
+    except OSError:
+        out.close()
+        raise
+    finally:
+        os.close(fd)
 INSTALL_FFMPEG = ("install ffmpeg, which includes ffprobe (winget install Gyan.FFmpeg, brew install ffmpeg or "
                   "sudo apt install ffmpeg), open a new terminal, and run kine doctor to check")
 
@@ -60,13 +89,27 @@ def _version(src: str) -> tuple:
 
 def _ffmpeg_says(*args) -> str:
     return subprocess.run([FFMPEG, "-hide_banner", *args], capture_output=True, text=True, encoding="utf-8",
-                          errors="replace", creationflags=_NOWIN).stdout
+                          errors="replace", **QUIET).stdout
+
+
+@lru_cache(maxsize=1)
+def version_later() -> Future:
+    """Ask ffmpeg for its version in a thread, once: a render needs it for its sound and its receipt, and starting
+    ffmpeg takes 40 ms each time."""
+    ex = ThreadPoolExecutor(1)
+    fut = ex.submit(_ffmpeg_says, "-version")
+    ex.shutdown(wait=False)
+    return fut
+
+
+def version_text() -> str:
+    return version_later().result()
 
 
 @lru_cache(maxsize=1)
 def ffmpeg_version() -> int:
     """The major version of the ffmpeg in use, 0 when unknown."""
-    m = re.search(r"version n?(\d+)\.", _ffmpeg_says("-version"))
+    m = re.search(r"version n?(\d+)\.", version_text())
     return int(m.group(1)) if m else 0
 
 
@@ -114,7 +157,7 @@ def _probe(src: str, mtime: int, size: int) -> dict:
     # ffprobe writes tags and paths as UTF-8; decoded as cp1252 (the Windows default) a Cyrillic or Japanese
     # title tag raised UnicodeDecodeError.
     out = subprocess.run([FFPROBE, "-v", "error", "-show_streams", "-show_format", "-of", "json", src],
-                         capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=_NOWIN)
+                         capture_output=True, text=True, encoding="utf-8", errors="replace", **QUIET)
     if out.returncode:
         raise MediaError(f"ffprobe failed on {src}: {out.stderr.strip()[:300]}")
     info = json.loads(out.stdout)
@@ -180,7 +223,7 @@ def _ends(src: str, what: str, args: list) -> tuple[list[float], float]:
     fields = "pts_time,dts_time,duration_time" if what == "packet" else "best_effort_timestamp_time,duration_time"
     out = subprocess.run([FFPROBE, "-v", "quiet", *args, "-select_streams", "v:0", "-show_entries",
                           f"{what}={fields}:format=start_time", "-of", "csv", src],
-                         capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=_NOWIN)
+                         capture_output=True, text=True, encoding="utf-8", errors="replace", **QUIET)
     ends, start = [], 0.0
     for line in out.stdout.splitlines():
         head, *vals = line.split(",")
@@ -203,7 +246,7 @@ def _decoded_end(src: str, mtime: int, size: int) -> float | None:
     # The packets of its last second first, read without decoding them (a few hundredths of a second): a file
     # that was cut short stops giving packets where its data stops.
     start = _num(subprocess.run([FFPROBE, "-v", "quiet", "-show_entries", "format=start_time", "-of", "csv=p=0", src],
-                                capture_output=True, text=True, creationflags=_NOWIN).stdout.strip())
+                                capture_output=True, text=True, **QUIET).stdout.strip())
     tail = ["-read_intervals", f"{start + max(0.0, dur - 1.0):.3f}%"]  # -read_intervals counts from 0, not start
     ends, start = _ends(src, "packet", tail)
     if ends and max(ends) - start >= dur - 0.25:
@@ -504,15 +547,14 @@ class VideoSource:
         # Started and ended here, not in _open() and close(): on Windows ffmpeg takes ~6 ms to start and ~9 ms to go
         # once killed, which held up the frame that opened or closed a clip.
         try:
-            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=nbytes * 2,
-                                    creationflags=_NOWIN)
+            proc, out = _popen_reading(cmd, nbytes * 2)
         except OSError as e:  # raised where the frame is read (_next)
             q.put(e)
             return
         started.append(proc)
         try:
             while not stop.is_set():
-                buf = proc.stdout.read(nbytes)
+                buf = out.read(nbytes)
                 item = buf if len(buf) == nbytes else None
                 while not stop.is_set():
                     try:
@@ -530,7 +572,7 @@ class VideoSource:
             return
         finally:
             proc.kill()
-            proc.stdout.close()  # type: ignore[union-attr]
+            out.close()
             proc.wait()
 
     def _next(self) -> bytes | None:

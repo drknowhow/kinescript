@@ -904,8 +904,9 @@ class Renderer:
         surf.readPixels(info, buf, self.w)
         return buf
 
-    def frames_i420(self, frames):
-        """frame_i420 of each of frames, in order; each buffer is valid until the next one is asked for. A frame's
+    def frames_i420(self, frames, keep: int = 0):
+        """frame_i420 of each of frames, in order; each buffer is valid until the next one is asked for, or with
+        `keep` until that many more have been, for a caller that hands them to another thread. A frame's
         readback is queued on the GPU and collected once the next frame is drawn, so the GPU draws and reads back
         one frame while Python draws the next. A blocking readPixels waited for both; its copy alone took 1.6 ms of
         a 2.8 ms frame of a simple 1080p scene. The bytes are readPixels' bytes."""
@@ -914,9 +915,9 @@ class Renderer:
         try:
             for k, n in enumerate(frames):
                 _, info, surf, buf = self._to_i420(n)
-                if bufs is None:
-                    bufs = (buf, np.empty_like(buf))
-                job = [bufs[k % 2], False, None]  # the other buffer is the one last handed out
+                if bufs is None:  # one being handed out, one in flight, and those kept
+                    bufs = [buf, *(np.empty_like(buf) for _ in range(1 + keep))]
+                job = [bufs[k % len(bufs)], False, None]  # the oldest buffer: nobody holds it any more
                 done = functools.partial(_read_back, job, self.w)
                 surf.asyncRescaleAndReadPixels(info, skia.IRect.MakeWH(info.width(), info.height()),
                                                skia.Surface.RescaleGamma.kSrc, done)

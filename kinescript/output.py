@@ -5,6 +5,7 @@ import functools
 import json
 import math
 import os
+import queue
 import shutil
 import struct
 import subprocess
@@ -26,7 +27,7 @@ from .scene import Scene, load
 QUALITY = {  # crf, x264 preset
     "draft": (30, "ultrafast"),
     "standard": (20, "veryfast"),
-    "high": (16, "medium"),
+    "high": (16, "faster"),  # against medium: 40% less CPU, 3% smaller, at most 0.2 mean VMAF lower (2026-12-30)
 }
 
 
@@ -64,9 +65,40 @@ def _encoder(path: str, w: int, h: int, fps: float, fmt: str, quality: str, thre
     return subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=log, creationflags=media._NOWIN), log
 
 
+class _Feed:
+    """Writes frames to the encoder's stdin from a thread. Pushing a 3 MB frame down the pipe takes 0.7 ms or more
+    of the 2.8 ms a simple 1080p frame costs, and the next frame's drawing waited for it; the write lets go of the
+    GIL, so the two overlap."""
+    WAITING = 2  # frames that may queue for the encoder
+    HELD = WAITING + 1  # buffers a put frame may still be using: those queued and the one being written
+
+    def __init__(self, pipe):
+        self._pipe, self._queue, self._error = pipe, queue.Queue(self.WAITING), None
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def _run(self):
+        while (px := self._queue.get()) is not None:
+            if self._error is None:
+                try:
+                    self._pipe.write(px.data)
+                except (OSError, ValueError) as e:  # ffmpeg quit: go on taking frames so that put() never hangs
+                    self._error = e
+
+    def put(self, px) -> bool:
+        """Queue a frame. False once the encoder takes no more; its own message says why."""
+        self._queue.put(px)
+        return self._error is None
+
+    def close(self):
+        self._queue.put(None)
+        self._thread.join()
+
+
 def _render_range(args) -> dict:
+    """Draw and encode one segment. args[0]: the scene's spec, or in the process that loaded it the Scene itself."""
     spec, base, start, end, path, fmt, quality, scale, transparent, threads, poster = args
-    scene = Scene(spec, base)
+    scene = spec if isinstance(spec, Scene) else Scene(spec, base)
     if transparent:
         scene.bg = None
     r = Renderer(scene, scale=scale, even=fmt in ("mp4", "webm", "gif"), alpha=fmt not in ("mp4", "gif"))
@@ -75,14 +107,20 @@ def _render_range(args) -> dict:
     numbers = list(range(start, end))
     if poster and start == 0 and scene.poster_frame:
         numbers[0] = scene.poster_frame  # canvas.poster: the file opens on that frame (see render)
-    stream = r.frames_i420(numbers) if yuv else (r.frame(n) for n in numbers)
+    feed = _Feed(enc.stdin) if yuv else None
+    stream = r.frames_i420(numbers, keep=_Feed.HELD) if yuv else (r.frame(n) for n in numbers)
     t0 = time.perf_counter()
     try:
         for px in stream:
-            enc.stdin.write(px.data)  # type: ignore[union-attr]
+            if feed is None:
+                enc.stdin.write(px.data)  # type: ignore[union-attr]
+            elif not feed.put(px):
+                break
     except BrokenPipeError:
         pass  # ffmpeg quit early; its own message is reported below
     finally:
+        if feed is not None:
+            feed.close()
         stream.close()  # a readback still in flight finishes before its buffers go
         scene.close()
         try:
@@ -193,7 +231,7 @@ def _copy(video_in: list[str], out: str):
         shutil.move(video_in[1], out)
         return
     res = subprocess.run([media.FFMPEG, "-y", "-v", "error", *video_in, "-c", "copy", out], capture_output=True,
-                         text=True, encoding="utf-8", errors="replace", creationflags=media._NOWIN)
+                         text=True, encoding="utf-8", errors="replace", **media.QUIET)
     if res.returncode:
         raise RuntimeError(f"concat failed: {res.stderr.strip()[:400]}")
 
@@ -290,7 +328,7 @@ def _start_audio(scene: Scene, out: str, start: float = 0.0, end: float | None =
     Path(script).write_text(graph, encoding="utf-8")
     cmd = [media.FFMPEG, "-y", "-v", "error", *args, *media.filter_script(script), "-map", "[aout]",
            *_codec(Path(out).suffix.lower()), out]
-    return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stderr=log, creationflags=media._NOWIN), log, out
+    return subprocess.Popen(cmd, stderr=log, **media.QUIET), log, out
 
 
 def measure(ins: list[dict]) -> list[dict]:
@@ -380,8 +418,8 @@ class _Mix:
         with self._lock:
             if self._stop.is_set():
                 raise RuntimeError("stopped")
-            self._proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                          stderr=subprocess.PIPE, creationflags=media._NOWIN)
+            self._proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                          **media.QUIET)
         err = self._proc.communicate()[1].decode(errors="replace")
         if self._proc.returncode:
             raise RuntimeError(err.strip()[-400:] or f"ffmpeg exited with {self._proc.returncode}")
@@ -420,7 +458,7 @@ def _mux(video_in: list[str], audio, out: str, seconds: float):
     path = _wait_audio(audio)
     res = subprocess.run([media.FFMPEG, "-y", "-v", "error", *video_in, "-i", path, "-map", "0:v", "-map", "1:a",
                           "-c", "copy", "-t", f"{seconds:.6f}", out], capture_output=True, text=True,
-                         encoding="utf-8", errors="replace", creationflags=media._NOWIN)
+                         encoding="utf-8", errors="replace", **media.QUIET)
     if res.returncode:
         raise RuntimeError(f"audio mux failed: {res.stderr.strip()[:400]}")
 
@@ -533,6 +571,7 @@ def render(src, out: str, quality: str = "standard", workers: int | None = None,
     sequence or an audio file leaves them out, and the result's notes say so.
     A video or sound file gets a receipt beside it (OUT.receipt.json, see receipt.py), named in the result's
     "receipt"; receipt=False writes none."""
+    media.version_later()  # asked for now, needed for the sound and the receipt
     scene = load(src)
     res = _render(scene, out, quality, workers, scale, start, end, transparent, poster)
     p = Path(res.get("out") or "")
@@ -639,7 +678,7 @@ def _join_audio(video_in: list[str], parts: list[tuple[Path, bool, float]], fmt:
     res = subprocess.run([media.FFMPEG, "-y", "-v", "error", *video_in, *ins, "-filter_complex", graph,
                           "-map", "0:v", "-map", "[a]", "-c:v", "copy", *(_codec(a_ext) or []),
                           "-t", f"{total:.6f}", out], capture_output=True, text=True, encoding="utf-8",
-                         errors="replace", creationflags=media._NOWIN)
+                         errors="replace", **media.QUIET)
     if res.returncode:
         raise RuntimeError(f"joining the intro and outro failed: {res.stderr.strip()[:400]}")
 
@@ -710,13 +749,13 @@ def _render_one(src, out: str, quality: str = "standard", workers: int | None = 
                 for k in range(workers) if bounds[k + 1] > bounds[k]]
         if len(jobs) == 1:
             audio = _start_audio(scene, *a_args) if mix else None
-            stats = [_render_range(jobs[0])]
+            _render_range((scene, *jobs[0][1:]))
         else:
             ex, failed = _pool(len(jobs)), True
             try:
                 pending = ex.map(_render_range, jobs)  # submitted now; the audio mix starts behind them
                 audio = _start_audio(scene, *a_args) if mix else None
-                stats = list(pending)
+                list(pending)
                 failed = False
             finally:
                 _rest(failed)
@@ -802,7 +841,7 @@ def _rest(failed: bool):
     with _POOL_LOCK:
         _POOL["busy"] -= 1
         if failed or WARM <= 0:
-            _drop()
+            _drop(kill=not failed)
             return
         gen = _POOL["gen"]
     t = threading.Timer(WARM, _idle, (gen,))
@@ -816,10 +855,15 @@ def _idle(gen: int):
             _drop()
 
 
-def _drop():
+def _drop(kill: bool = False):
+    """Shut the pool down. kill: its work is done, so its processes are ended rather than waited for, which took
+    0.2 s of closing GL contexts at the end of every `kine render`."""
     ex = _POOL.pop("ex", None)
     if ex is not None:
-        ex.shutdown(wait=True, cancel_futures=True)
+        if kill:
+            for p in list((ex._processes or {}).values()):
+                p.terminate()
+        ex.shutdown(wait=not kill, cancel_futures=True)
 
 
 def _workers(scene: Scene, frames: int, cpu: int, fmt: str = "mp4") -> int:
@@ -849,7 +893,16 @@ def _workers(scene: Scene, frames: int, cpu: int, fmt: str = "mp4") -> int:
         # frames) would save that half second cold and lose more warm.
         return max(1, min(6, frames // 30))
     video = any(L.type in ("video", "sequence") for L in layers)
-    return max(1, min(4, frames // (500 if video else 250)))
+    if video:
+        return max(1, min(4, frames // 500))
+    return max(1, min(4, frames // (250 if WARM > 0 else ONCE)))
+
+
+# Frames for each process of a render whose processes are not kept (`kine render`). Each takes 0.6 s to come up, and
+# with the frames written from a thread (_Feed) one process drew the 1038-frame launch video as fast as four, with a
+# third of the memory. At 60 fps (2076 frames) two were fastest: 6.0 s against 7.7 with one and 7.2 with four
+# (2026-12-30).
+ONCE = 1000
 
 
 GIF_SIDE, GIF_FPS = 720, 15  # a 6 s portrait GIF at full width and 20 fps ran past 10 MB
@@ -874,7 +927,7 @@ def _to_gif(video_in: list[str], out: str, gfps: float):
     vf = (f"scale=in_color_matrix=bt709:in_range=tv,format=rgb24,fps={gfps},split[a][b];[a]palettegen=stats_mode=diff:max_colors=128[p];"
           "[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle")
     res = subprocess.run([media.FFMPEG, "-y", "-v", "error", *video_in, "-vf", vf, out], capture_output=True,
-                         text=True, encoding="utf-8", errors="replace", creationflags=media._NOWIN)
+                         text=True, encoding="utf-8", errors="replace", **media.QUIET)
     if res.returncode:
         raise RuntimeError(f"gif failed: {res.stderr.strip()[:400]}")
 

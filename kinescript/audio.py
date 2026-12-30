@@ -56,7 +56,7 @@ def measure(src: str, start: float = 0.0, end: float | None = None) -> dict:
     cut = f"atrim=start={start}" + ("" if end is None else f":end={end}") + ",asetpts=PTS-STARTPTS,"
     res = subprocess.run([media.FFMPEG, "-hide_banner", "-nostats", "-i", src, "-af",
                           cut + f"ebur128=peak=true+sample,aresample={_AN},aformat=sample_fmts=flt:channel_layouts=mono",
-                          "-f", "f32le", "-"], capture_output=True, creationflags=media._NOWIN)
+                          "-f", "f32le", "-"], capture_output=True, **media.QUIET)
     if res.returncode:
         raise media.MediaError(f"could not measure {src}: {res.stderr.decode(errors='replace').strip()[-300:]}")
     info = loudness(res.stderr.decode(errors="replace"))

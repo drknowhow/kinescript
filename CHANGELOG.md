@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Faster exports, with the same frames ([measurements](docs/export-speed-2026-12-30.md)). Frames go to ffmpeg from a
+  thread, so drawing no longer waits for the encoder to take them, and `kine render` draws up to 2,000 frames of 2D
+  without footage in one process. Against 2.5.2 on a busy PC, the launch video at standard quality rendered 1.25× as
+  fast (median) with 70% less memory. Short scenes and renders in a warm process gained little.
+- `-q high` encodes with x264's `faster` preset instead of `medium`, still at CRF 16. Over five scenes the files were
+  3% smaller and the encoder used 41% less CPU. Mean VMAF fell by at most 0.2 points, and the first percentile by up to
+  1.4 on the launch video. With both changes that video rendered 1.69× as fast at `-q high`.
+- `kine mcp`: a render with footage could swallow part of a request that arrived meanwhile, which then failed as a
+  parse error. ffmpeg and ffprobe no longer read the server's input.
+- `draw` shows every part of a path of several parts while it draws on. Only the last part showed until the end.
+
 ## 2.5.2 (2026-12-17)
 
 - `kine check` reads only the text regions it needs and reuses layout information at the same
