@@ -497,3 +497,14 @@ def test_wash_mixes_a_layer_toward_the_paper_whether_it_draws_once_or_in_a_layer
                   dict(rect, wash=[[0, 0], [1, 1]])):
         f = _renderer(scene([layer], bg="#fbefe2"), backend).frame(15)
         assert np.abs(f[80, 80, :3].astype(int) - (150, 160, 209)).max() <= 2, (layer["id"], f[80, 80])
+
+
+@pytest.mark.parametrize("backend", ["cpu", "gpu"])
+def test_every_part_of_a_path_shows_while_it_draws_on(backend):
+    """skia-python's getSegment replaces the path it writes to, so of a path with several parts only the last showed
+    until it was whole: the launch video's ruler came in as its last tick."""
+    layer = {"id": "p", "type": "path", "d": "M40 40H280 M40 90H280 M40 140H280", "stroke": "#ffffff",
+             "strokeWidth": 8, "cap": "butt", "enter": {"name": "draw", "dur": 1, "ease": "linear"}}
+    f = _renderer(scene([layer], bg="#000000"), backend).frame(15)[..., 0]
+    for y in (40, 90, 140):  # half way through, each part is drawn over its first half
+        assert f[y, 100] > 250 and f[y, 220] < 5, (y, f[y, 100], f[y, 220])

@@ -2323,7 +2323,9 @@ class Renderer:
         meas = skia.PathMeasure(path, False)
         while True:
             n = meas.getLength()
-            meas.getSegment(n * start, n * max(start, min(1.0, amount)), out, True)
+            part = skia.Path()  # its own path: getSegment replaces what the one it is given holds
+            meas.getSegment(n * start, n * max(start, min(1.0, amount)), part, True)
+            out.addPath(part)
             if not meas.nextContour():
                 break
         return out
